@@ -1,27 +1,51 @@
 <!doctype html>
-<html lang="th">
+<html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Pilgrammed Build Helper</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Alegreya:wght@500;600&display=swap">
 <style>
-:root{color-scheme:light dark;--bg:#e9ede6;--ink:#1d2b24;--card:#fff;--accent:#2f6b4f}
-@media(prefers-color-scheme:dark){:root{--bg:#151d19;--ink:#e4ece6;--card:#222e28;--accent:#7cc4a0}}
-body{margin:0;padding:12px;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,sans-serif}
-h1{font:600 1.3rem Georgia,serif;margin:0 0 8px}
-input,select,textarea,button{box-sizing:border-box;width:100%;font:inherit;padding:10px;margin:4px 0;border:1px solid var(--accent);border-radius:6px;background:var(--card);color:var(--ink)}
-button{background:var(--accent);color:var(--bg);font-weight:600}
-#log div{white-space:pre-wrap;background:var(--card);padding:10px;margin:8px 0;border-radius:6px}
-#log .me{border-left:4px solid var(--accent)}
+:root{color-scheme:light dark;--bg:#eceef0;--panel:#f9fafb;--line:#cdd2d8;--ink:#1c232b;--soft:#4f5b69;--ember:#9a4a0f}
+@media(prefers-color-scheme:dark){:root{--bg:#14181d;--panel:#1d232a;--line:#333c47;--ink:#e7eaee;--soft:#a3adba;--ember:#f0a455}}
+*{box-sizing:border-box}
+body{max-width:560px;margin:0 auto;padding:24px 16px;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+h1{font:600 28px/1.2 Alegreya,Georgia,serif;margin:0 0 4px}
+p{margin:0;color:var(--soft)}
+#tally{margin:24px 0;padding:16px;background:var(--panel);border:1px solid var(--line);border-top:4px solid var(--ember);border-radius:8px;font-variant-numeric:tabular-nums}
+#tally div{display:flex;justify-content:space-between;gap:16px;padding:8px 0;border-top:1px solid var(--line)}
+#tally b{font-weight:600;text-align:right}
+#tally .lead{display:block;border:0;padding:0 0 12px}
+#tally .lead span{display:block;color:var(--soft)}
+#tally .lead b{display:block;text-align:left;color:var(--ember);font:600 40px/1.2 Alegreya,Georgia,serif}
+input,select,textarea,button{width:100%;min-height:48px;font:inherit;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink)}
+button{font-weight:600;cursor:pointer}
+:focus-visible{outline:2px solid var(--ember);outline-offset:2px}
+button:disabled{opacity:.5}
+#send{margin-top:8px;background:var(--ember);border-color:var(--ember);color:var(--bg)}
+.try{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 8px}
+.try button{width:auto;min-height:40px;padding:8px 12px;font-weight:400}
+#log div{white-space:pre-wrap;overflow-wrap:anywhere;padding:12px 0;border-bottom:1px solid var(--line)}
+#log .me{font-weight:600}
+details{margin-top:24px}
+summary{padding:12px 0;color:var(--soft);cursor:pointer}
+details>*:not(summary){margin-bottom:8px}
 </style>
 <h1>Pilgrammed Build Helper</h1>
-<details open><summary>ตั้งค่า</summary>
-<input id="key" type="password" placeholder="Gemini API key">
-<button id="load">บันทึก key และโหลดรายชื่อรุ่น</button>
-<select id="model"></select>
-</details>
+<p>Damage, survival and potion math from your formula notes</p>
+<section id="tally" aria-live="polite"><p>Ask a question and the calculator’s numbers appear here</p></section>
 <div id="log"></div>
-<textarea id="q" rows="3" placeholder="เช่น ต้มยา 5 Apple ได้อะไร"></textarea>
-<button id="send">ส่งคำถาม</button>
+<div class="try">
+<button data-ask="What do I get from brewing 5 Apple?">Brew a potion</button>
+<button data-ask="Base damage 100 against the mech dummy. How much do I deal?">Damage dealt</button>
+<button data-ask="Incoming damage 100 with 50 defense while blocking. How much do I take?">Damage taken</button>
+</div>
+<textarea id="q" rows="3" aria-label="Your question" placeholder="Describe your weapon, buffs and target"></textarea>
+<button id="send">Calculate</button>
+<details open><summary>Settings</summary>
+<input id="key" type="password" aria-label="Gemini API key" placeholder="Gemini API key">
+<button id="load">Save key and load models</button>
+<select id="model" aria-label="Model"></select>
+</details>
 <script src="formulas.js"></script>
 <script>
 const API = "https://generativelanguage.googleapis.com/v1beta/";
@@ -29,7 +53,7 @@ let DATA = null, history = [];
 const num = v => typeof v === "number" && Number.isFinite(v);
 const find = id => DATA.items.find(i => i.id === id);
 
-// ดึงไอเทมพร้อมของที่ผูกกันทั้งหมด เพื่อไม่ให้เงื่อนไขตกหล่น
+// Pull linked items too, so conditions are never missed
 function getItems(ids) {
   const seen = new Map();
   const todo = [...ids];
@@ -47,12 +71,12 @@ const N={type:"NUMBER"}, B={type:"BOOLEAN"}, T={type:"STRING"}, L=items=>({type:
 const obj=(o,required)=>({type:"OBJECT",properties:o,required});
 const many=(names,t)=>Object.fromEntries(names.split(" ").map(n=>[n,t]));
 const tools=[{functionDeclarations:[
- {name:"get_items",description:"อ่านข้อมูลไอเทมและของที่ผูกกัน",parameters:idList},
- {name:"damage_dealt",description:"ดาเมจที่ผู้เล่นทำ เปอร์เซ็นต์เป็นทศนิยม weaponMult คือตัวคูณ (1.5=150%), enemyTaken: mech dummy 0.5, base/test dummy 1; defense: mech 10, base 15, test 0; critInc ปกติ 0.25",
+ {name:"get_items",description:"Read items and their linked items",parameters:idList},
+ {name:"damage_dealt",description:"Damage the player deals. Percentages are decimals. weaponMult is a multiplier (1.5=150%). enemyTaken: mech dummy 0.5, base/test dummy 1. defense: mech 10, base 15, test 0. critInc default 0.25",
   parameters:obj({...many("base reforge weaponMult baseMult flat dmgInc scale buff critChance critInc critDec defense reduceDef flatPierce pierce enemyTaken pierceDR",N),sneak:B},["base","defense","enemyTaken"])},
- {name:"damage_taken",description:"ดาเมจที่ผู้เล่นได้รับ mitigation คือตัวคูณ เช่น Titan Brace 0.7; block 1 หรือ 0.5; teamCleric/selfCleric คือจำนวน stack; dr ใช้ชื่อ: "+Object.keys(DR).join(","),
+ {name:"damage_taken",description:"Damage the player takes. mitigation holds multipliers, e.g. Titan Brace 0.7. block is 1 or 0.5. teamCleric/selfCleric are stack counts. dr names: "+Object.keys(DR).join(","),
   parameters:obj({...many("incoming strength scared enemyScared weakness defense sand chilled warm shield knightMobs teamCleric selfCleric pierce pierceType block",N),...many("bow divine brokenArmor meal doom",B),dr:L(T),mitigation:L(N)},["incoming"])},
- {name:"brew",description:"คำนวณยา ใส่วัตถุดิบซ้ำตามจำนวน ตามลำดับที่ใส่หม้อ ชื่อที่ใช้ได้: "+[...Object.keys(ING),...Object.keys(MOD)].join(","),
+ {name:"brew",description:"Brew a potion. Repeat each ingredient per copy, in pot order. Names: "+[...Object.keys(ING),...Object.keys(MOD)].join(","),
   parameters:obj({ingredients:L(T),stoic:B},["ingredients"])}
 ]}];
 
@@ -68,8 +92,8 @@ async function call(path, body) {
 }
 
 async function ask(text, model) {
-  const system = "ตอบภาษาไทย ใช้เฉพาะข้อมูลจากเครื่องมือ ห้ามเดาหรือคำนวณเอง " +
-    "บอกเสมอว่าสูตรและข้อมูลใดยังไม่ยืนยัน ถ้าค่าที่จำเป็นขาดให้ถาม ถ้าผลยามีหลายค่าให้บอกทุกค่า รายการไอเทม: " +
+  const system = "Reply in the language the user writes in. Use only tool results and never calculate or guess yourself. " +
+    "Say which formulas or data are unverified. Ask for required values that are missing. If a potion has several outcomes, list all. Items: " +
     JSON.stringify(DATA.items.map(i => [i.id, i.name, i.type]));
   const turn = [...history, { role: "user", parts: [{ text }] }];
   for (let step = 0; step < 6; step++) {
@@ -77,8 +101,8 @@ async function ask(text, model) {
       systemInstruction: { parts: [{ text: system }] }, contents: turn, tools
     });
     const content = j.candidates?.[0]?.content;
-    if (!content?.parts) throw new Error("AI ไม่ส่งคำตอบกลับมา");
-    turn.push(content); // ต้องส่งกลับทั้งก้อน เพราะมี thoughtSignature
+    if (!content?.parts) throw new Error("Gemini returned no answer. Send the question again.");
+    turn.push(content); // keep the whole content: it carries thoughtSignature
     const calls = content.parts.filter(p => p.functionCall).map(p => p.functionCall);
     if (!calls.length) {
       history = turn;
@@ -86,11 +110,25 @@ async function ask(text, model) {
     }
     turn.push({ role: "user", parts: calls.map(c => {
       const run = { get_items: x => getItems(x.ids || []), damage_dealt: damageDealt, damage_taken: damageTaken, brew }[c.name];
-      const response = run ? run(c.args || {}) : { error: "ไม่มีเครื่องมือนี้" };
+      const response = run ? run(c.args || {}) : { error: "Unknown tool" };
+      if (c.name !== "get_items") readout(c.name, response);
       return { functionResponse: { name: c.name, id: c.id, response } };
     }) });
   }
-  throw new Error("AI เรียกเครื่องมือหลายรอบเกินไป");
+  throw new Error("Too many tool calls. Ask a narrower question.");
+}
+
+// Show calculator output directly, not the model wording
+function readout(name, r) {
+  if (typeof document === "undefined" || r.error) return;
+  const rows = name === "damage_dealt" ? [["Average", r.average], ["Normal", r.normal], ["Critical", r.crit], ["Super critical", r.superCrit]]
+    : name === "damage_taken" ? [["Damage taken", r.damage]]
+    : [...Object.entries(r.effects).map(([k, v]) => [k, v.map(o => "Lv " + o.level + (o.seconds ? ", " + o.seconds + " s" : "")).join(" or ")]), ["Sickness", r.sickness + " s"]];
+  tally.replaceChildren(...rows.map(([label, value], i) => {
+    const row = document.createElement("div"), l = document.createElement("span"), v = document.createElement("b");
+    l.textContent = label; v.textContent = value; row.className = i ? "" : "lead";
+    row.append(l, v); return row;
+  }));
 }
 
 function show(text, cls) {
@@ -102,24 +140,25 @@ function show(text, cls) {
 if (typeof document !== "undefined") {
   try { key.value = localStorage.getItem("pgKey") || ""; } catch {}
   fetch("data.json", { cache: "no-store" }).then(r => r.json()).then(d => DATA = d)
-    .catch(() => show("โหลด data.json ไม่ได้ ตรวจว่าอัปไฟล์ไว้ที่เดียวกับ index.html"));
+    .catch(() => show("Could not load data.json. Upload it next to index.html."));
   load.onclick = async () => {
     try {
       const j = await call("models?pageSize=200");
       const names = j.models.filter(m => m.supportedGenerationMethods?.includes("generateContent") && m.name.includes("flash"));
       model.replaceChildren(...names.map(m => new Option(m.displayName, m.name)));
       try { localStorage.setItem("pgKey", key.value.trim()); } catch {}
-      show("พบ " + names.length + " รุ่น เลือกรุ่นแล้วถามได้เลย");
-    } catch (e) { show("โหลดรุ่นไม่ได้: " + e.message); }
+      show(names.length + " models loaded. Pick one, then ask.");
+    } catch (e) { show("Could not load models: " + e.message); }
   };
+  for (const b of document.querySelectorAll("[data-ask]")) b.onclick = () => { q.value = b.dataset.ask; q.focus(); };
   send.onclick = async () => {
     const text = q.value.trim();
     if (!text) return;
-    if (!DATA || !model.value) return show("ยังไม่พร้อม: ใส่ key แล้วกดโหลดรายชื่อรุ่นก่อน");
+    if (!DATA || !model.value) return show("Add your API key in Settings and load the models first.");
     show(text, "me"); send.disabled = true;
-    const box = show("กำลังคิด...");
+    const box = show("Calculating");
     try { box.textContent = await ask(text, model.value); q.value = ""; }
-    catch (e) { box.textContent = "เกิดข้อผิดพลาด: " + e.message; }
+    catch (e) { box.textContent = "Request failed: " + e.message; }
     send.disabled = false;
   };
 }
