@@ -1,11 +1,11 @@
-// สูตรจากไฟล์ของผู้ใช้ ค่าเปอร์เซ็นต์ใส่เป็นทศนิยม (25% = 0.25)
+// Formulas from the player notes; percentages are decimals (25% = 0.25)
 const r4 = v => Math.round(v * 1e4) / 1e4;
 
 function damageDealt(a) {
   const { base, reforge=0, weaponMult=1, baseMult=1, flat=0, dmgInc=0, scale=0, buff=0,
     critChance=0, critInc=0.25, critDec=0, sneak=false, defense, reduceDef=0, flatPierce=0,
     pierce=0, enemyTaken, pierceDR=0 } = a;
-  if (![base, defense, enemyTaken].every(Number.isFinite)) return { error: "ต้องมี base, defense และ enemyTaken" };
+  if (![base, defense, enemyTaken].every(Number.isFinite)) return { error: "base, defense and enemyTaken are required" };
   const attack = (base * (1+reforge) * weaponMult * baseMult + flat) * (1 + dmgInc + scale/200 + buff);
   const Y = (defense*(1-reduceDef) - flatPierce) * (1 - Math.min(pierce, 1));
   const Z = 1 - (1-enemyTaken) * (1-pierceDR) * (1-reduceDef) * (1 - 0.375*Math.min(pierce, 8/3));
@@ -25,9 +25,9 @@ function damageTaken(a) {
   const { incoming, bow=false, divine=false, strength=0, scared=0, enemyScared=0, weakness=0,
     defense=0, brokenArmor=false, sand=0, chilled=0, warm=0, shield=0, meal=false, dr=[], knightMobs=0,
     teamCleric, selfCleric=0, pierce=0, pierceType=1, doom=false, block=1, mitigation=[] } = a;
-  if (!Number.isFinite(incoming)) return { error: "ต้องมี incoming" };
+  if (!Number.isFinite(incoming)) return { error: "incoming is required" };
   const unknown = dr.filter(n => !(n in DR));
-  if (unknown.length) return { error: "ไม่รู้จัก DR: " + unknown };
+  if (unknown.length) return { error: "Unknown DR: " + unknown };
   const E = incoming * (bow ? 1.1 : 1) * (divine ? .5 : 1);
   const S = 1 + .2*strength + .1*scared - .1*Math.sqrt(Math.max(0, weakness)) - .1*enemyScared;
   let D = (brokenArmor ? Math.min(defense, 0) : defense) - .5*sand - .2*chilled*Math.exp(-.5*warm) + 10*shield + (meal ? 10 : 0);
@@ -76,8 +76,11 @@ const perms = a => a.length < 2 ? [a] : a.flatMap((v,i) => perms([...a.slice(0,i
 
 function brew({ ingredients = [], stoic = false }) {
   const count = new Map();
-  for (const n of ingredients) {
-    if (!ING[n] && !MOD[n]) return { error: "ไม่มีสูตรสำหรับ " + n };
+  const key = v => String(v).toLowerCase().replace(/[^a-z]/g, "");
+  const names = [...Object.keys(ING), ...Object.keys(MOD)];
+  for (const raw of ingredients) {
+    const n = names.find(x => key(x) === key(raw)) || raw;
+    if (!ING[n] && !MOD[n]) return { error: "No recipe data for " + n };
     count.set(n, (count.get(n) || 0) + 1);
   }
   const effects = {}, steps = [];
@@ -98,8 +101,8 @@ function brew({ ingredients = [], stoic = false }) {
       e.level += l*x*wl; e.time += t*x*wt;
     }
   }
-  if (!sickBase && !Object.keys(effects).length) return { error: "ต้องมีวัตถุดิบหลัก" };
-  if (steps.length > 7) return { error: "modifier หลายชนิดเกินไป" };
+  if (!sickBase && !Object.keys(effects).length) return { error: "Add at least one base ingredient" };
+  if (steps.length > 7) return { error: "Too many modifier types" };
   const orders = perms(steps), out = {};
   for (const [name, e] of Object.entries(effects)) {
     const seen = new Map();
