@@ -74,15 +74,42 @@ const MOD = { "Green Slime":{L:.625}, "Shrimp":{L:1.25}, "Pink Slime":{P:.75}, "
 
 const perms = a => a.length < 2 ? [a] : a.flatMap((v,i) => perms([...a.slice(0,i), ...a.slice(i+1)]).map(p => [v, ...p]));
 
-function brew({ ingredients = [], stoic = false }) {
-  const count = new Map();
-  const key = v => String(v).toLowerCase().replace(/[^a-z]/g, "");
-  const names = [...Object.keys(ING), ...Object.keys(MOD)];
-  for (const raw of ingredients) {
-    const n = names.find(x => key(x) === key(raw)) || raw;
-    if (!ING[n] && !MOD[n]) return { error: "No recipe data for " + n };
-    count.set(n, (count.get(n) || 0) + 1);
+// จับชื่อที่พิมพ์ผิดหรือไม่ครบ: คืนชื่อเดียวเมื่อชัดเจน ไม่งั้นคืนตัวเลือก
+const norm = t => String(t).toLowerCase().replace(/[^a-z]/g, "");
+function distance(a, b) {
+  let row = [...Array(b.length+1).keys()];
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) next[j] = Math.min(next[j-1]+1, row[j]+1, row[j-1] + (a[i-1] !== b[j-1]));
+    row = next;
   }
+  return row[b.length];
+}
+function resolve(input, names) {
+  const q = norm(input);
+  if (!q) return { options: [] };
+  const exact = names.find(n => norm(n) === q);
+  if (exact) return { name: exact };
+  let hits = q.length >= 3 ? names.filter(n => norm(n).includes(q)) : [];
+  if (!hits.length) {
+    const scored = names.map(n => [distance(q, norm(n)), n]);
+    const best = Math.min(...scored.map(x => x[0]));
+    if (best <= Math.floor(q.length/4)) hits = scored.filter(x => x[0] === best).map(x => x[1]);
+  }
+  return hits.length === 1 ? { name: hits[0] } : { options: hits };
+}
+
+function brew({ ingredients = [], stoic = false }) {
+  const names = [...Object.keys(ING), ...Object.keys(MOD)], read = {}, fixed = [];
+  for (const raw of ingredients) {
+    const r = resolve(raw, names);
+    if (!r.name) return { error: r.options.length ? '"' + raw + '" could be: ' + r.options.join(", ") : "No recipe data for " + raw };
+    if (r.name !== raw) read[raw] = r.name;
+    fixed.push(r.name);
+  }
+  ingredients = fixed;
+  const count = new Map();
+  for (const n of ingredients) count.set(n, (count.get(n) || 0) + 1);
   const effects = {}, steps = [];
   let sickBase = 0, Sb = 1, modCopies = 0;
   for (const [n, x] of count) {
@@ -125,6 +152,6 @@ function brew({ ingredients = [], stoic = false }) {
   let S = sickBase * (Math.sqrt(Sb + .75*modCopies)*.75 + .25);
   for (let i = 0; i < steps.length; i++) S = (S+1)*1.5;
   S = sickBase ? Math.floor(S*.75) + 1 : 0;
-  return { effects: out, sickness: stoic ? r4(S*.7) : S };
+  return { readAs: read, effects: out, sickness: stoic ? r4(S*.7) : S };
 }
-if (typeof module !== "undefined") module.exports = { damageDealt, damageTaken, brew, DR, ING, MOD };
+if (typeof module !== "undefined") module.exports = { damageDealt, damageTaken, brew, resolve, DR, ING, MOD };

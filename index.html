@@ -113,7 +113,7 @@ async function call(path, body) {
 
 async function ask(text, model) {
   const system = "Reply in the language the user writes in. Use only tool results and never calculate or guess yourself. " +
-    "Say which formulas or data are unverified. Ask for required values that are missing. If a potion has several outcomes, list all. Items: " +
+    "Say which formulas or data are unverified. Ask for required values that are missing. Users mistype and shorten names: pass what they typed to the tools, tell them how each name was read, and if several match, ask which one. If a potion has several outcomes, list all. Items: " +
     JSON.stringify(DATA.items.map(i => [i.id, i.name, i.type]));
   const turn = [...history, { role: "user", parts: [{ text }] }];
   for (let step = 0; step < 6; step++) {
@@ -143,7 +143,7 @@ function readout(name, r) {
   if (typeof document === "undefined" || r.error) return;
   const rows = name === "damage_dealt" ? [["Average", r.average], ["Normal", r.normal], ["Critical", r.crit], ["Super critical", r.superCrit]]
     : name === "damage_taken" ? [["Damage taken", r.damage]]
-    : [...Object.entries(r.effects).map(([k, v]) => [k, v.map(o => "Lv " + o.level + (o.seconds ? ", " + o.seconds + " s" : "")).join(" or ")]), ["Sickness", r.sickness + " s"]];
+    : [...Object.entries(r.effects).map(([k, v]) => [k, v.map(o => "Lv " + o.level + (o.seconds ? ", " + o.seconds + " s" : "")).join(" or ")]), ["Sickness", r.sickness + " s"], ...Object.entries(r.readAs || {}).map(([k, v]) => ["Read " + k + " as", v])];
   tally.replaceChildren(...rows.map(([label, value], i) => {
     const row = document.createElement("div"), l = document.createElement("span"), v = document.createElement("b");
     l.textContent = label; v.textContent = value; row.className = i ? "" : "lead";
