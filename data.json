@@ -1,0 +1,10 @@
+{
+ "gameVersion": "ยังไม่ระบุ",
+ "items": [
+  {"id":"test_sword","name":"ดาบทดสอบ (ค่าสมมติ)","type":"weapon","status":"fake","source":"ตัวอย่าง","base":100,"attacksPerSecond":1.5},
+  {"id":"test_gem","name":"เจมทดสอบ (ค่าสมมติ)","type":"gem","status":"fake","source":"ตัวอย่าง",
+   "effects":[{"stat":"damage","group":"gem","bonus":0.2}]},
+  {"id":"test_ring","name":"แหวนทดสอบ (ค่าสมมติ)","type":"accessory","status":"fake","source":"ตัวอย่าง",
+   "requires":["test_gem"],"effects":[{"stat":"damage","group":"accessory","bonus":0.1}],"notes":"ต้องมีเจมทดสอบ effect ถึงทำงาน"}
+ ]
+}

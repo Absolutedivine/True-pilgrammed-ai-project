@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="th">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pilgrammed Build Helper</title>
+<style>
+:root{color-scheme:light dark;--bg:#e9ede6;--ink:#1d2b24;--card:#fff;--accent:#2f6b4f}
+@media(prefers-color-scheme:dark){:root{--bg:#151d19;--ink:#e4ece6;--card:#222e28;--accent:#7cc4a0}}
+body{margin:0;padding:12px;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,sans-serif}
+h1{font:600 1.3rem Georgia,serif;margin:0 0 8px}
+input,select,textarea,button{box-sizing:border-box;width:100%;font:inherit;padding:10px;margin:4px 0;border:1px solid var(--accent);border-radius:6px;background:var(--card);color:var(--ink)}
+button{background:var(--accent);color:var(--bg);font-weight:600}
+#log div{white-space:pre-wrap;background:var(--card);padding:10px;margin:8px 0;border-radius:6px}
+#log .me{border-left:4px solid var(--accent)}
+</style>
+<h1>Pilgrammed Build Helper</h1>
+<details open><summary>ตั้งค่า</summary>
+<input id="key" type="password" placeholder="Gemini API key">
+<button id="load">บันทึก key และโหลดรายชื่อรุ่น</button>
+<select id="model"></select>
+</details>
+<div id="log"></div>
+<textarea id="q" rows="3" placeholder="เช่น ดาบทดสอบ + เจมทดสอบ ดาเมจเท่าไร"></textarea>
+<button id="send">ส่งคำถาม</button>
+<script>
+const API = "https://generativelanguage.googleapis.com/v1beta/";
+let DATA = null, history = [];
+const num = v => typeof v === "number" && Number.isFinite(v);
+const find = id => DATA.items.find(i => i.id === id);
+
+// สูตรชั่วคราว ยังไม่ยืนยันกับเกม: โบนัสกลุ่มเดียวกันบวกกัน ต่างกลุ่มคูณกัน
+function calculate(ids) {
+  const items = [], warnings = [];
+  for (const id of new Set(ids)) {
+    const it = find(id);
+    if (!it) return { error: "ไม่พบไอเทม: " + id };
+    items.push(it);
+  }
+  const weapons = items.filter(i => i.type === "weapon");
+  if (weapons.length !== 1) return { error: "ต้องมีอาวุธ 1 ชิ้นพอดี" };
+  const w = weapons[0];
+  if (!num(w.base)) return { error: "ยังไม่มีข้อมูลดาเมจพื้นฐานของ " + w.name };
+  const has = new Set(items.map(i => i.id));
+  const groups = { damage: {}, speed: {} };
+  for (const it of items) {
+    const missing = (it.requires || []).filter(r => !has.has(r));
+    const clash = (it.conflicts || []).filter(c => has.has(c));
+    if (missing.length) { warnings.push(it.name + ": ไม่ทำงาน ต้องมี " + missing.join(", ")); continue; }
+    if (clash.length) return { error: it.name + " ใช้คู่กับ " + clash.join(", ") + " ไม่ได้" };
+    for (const e of it.effects || []) {
+      if (!num(e.bonus) || !groups[e.stat]) return { error: "ข้อมูล effect ของ " + it.name + " ยังไม่ครบหรือยังไม่รองรับ" };
+      groups[e.stat][e.group] = (groups[e.stat][e.group] || 0) + e.bonus;
+    }
+  }
+  const mult = g => Object.values(g).reduce((a, b) => a * (1 + b), 1);
+  const hit = w.base * mult(groups.damage);
+  const aps = num(w.attacksPerSecond) ? w.attacksPerSecond * mult(groups.speed) : null;
+  return {
+    damagePerHit: +hit.toFixed(2),
+    dps: aps === null ? null : +(hit * aps).toFixed(2),
+    warnings,
+    formula: "สูตรชั่วคราว ยังไม่ยืนยัน",
+    dataStatus: items.map(i => i.name + ": " + (i.status || "unknown"))
+  };
+}
+
+// ดึงไอเทมพร้อมของที่ผูกกันทั้งหมด เพื่อไม่ให้เงื่อนไขตกหล่น
+function getItems(ids) {
+  const seen = new Map();
+  const todo = [...ids];
+  while (todo.length) {
+    const it = find(todo.pop());
+    if (!it || seen.has(it.id)) continue;
+    seen.set(it.id, it);
+    todo.push(...(it.requires || []), ...(it.conflicts || []));
+  }
+  return { items: [...seen.values()] };
+}
+
+const idList = { type: "OBJECT", properties: { ids: { type: "ARRAY", items: { type: "STRING" } } }, required: ["ids"] };
+const tools = [{ functionDeclarations: [
+  { name: "get_items", description: "อ่านข้อมูลไอเทมและของที่ผูกกัน", parameters: idList },
+  { name: "calculate", description: "คำนวณดาเมจของ build", parameters: idList }
+] }];
+
+async function call(path, body) {
+  const r = await fetch(API + path, {
+    method: body ? "POST" : "GET",
+    headers: { "x-goog-api-key": key.value.trim(), "Content-Type": "application/json" },
+    body: body && JSON.stringify(body)
+  });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error?.message || "HTTP " + r.status);
+  return j;
+}
+
+async function ask(text, model) {
+  const system = "ตอบภาษาไทย ใช้เฉพาะข้อมูลจากเครื่องมือ ห้ามเดาหรือคำนวณเอง " +
+    "บอกเสมอว่าสูตรและข้อมูลใดยังไม่ยืนยัน รายการไอเทม: " +
+    JSON.stringify(DATA.items.map(i => [i.id, i.name, i.type]));
+  const turn = [...history, { role: "user", parts: [{ text }] }];
+  for (let step = 0; step < 6; step++) {
+    const j = await call(model + ":generateContent", {
+      systemInstruction: { parts: [{ text: system }] }, contents: turn, tools
+    });
+    const content = j.candidates?.[0]?.content;
+    if (!content?.parts) throw new Error("AI ไม่ส่งคำตอบกลับมา");
+    turn.push(content); // ต้องส่งกลับทั้งก้อน เพราะมี thoughtSignature
+    const calls = content.parts.filter(p => p.functionCall).map(p => p.functionCall);
+    if (!calls.length) {
+      history = turn;
+      return content.parts.filter(p => p.text && !p.thought).map(p => p.text).join("");
+    }
+    turn.push({ role: "user", parts: calls.map(c => {
+      const fn = { get_items: getItems, calculate }[c.name];
+      const ids = Array.isArray(c.args?.ids) ? c.args.ids : [];
+      const response = fn ? fn(ids) : { error: "ไม่มีเครื่องมือนี้" };
+      return { functionResponse: { name: c.name, id: c.id, response } };
+    }) });
+  }
+  throw new Error("AI เรียกเครื่องมือหลายรอบเกินไป");
+}
+
+function show(text, cls) {
+  const d = document.createElement("div");
+  d.textContent = text; d.className = cls || "";
+  log.append(d); return d;
+}
+
+if (typeof document !== "undefined") {
+  try { key.value = localStorage.getItem("pgKey") || ""; } catch {}
+  fetch("data.json", { cache: "no-store" }).then(r => r.json()).then(d => DATA = d)
+    .catch(() => show("โหลด data.json ไม่ได้ ตรวจว่าอัปไฟล์ไว้ที่เดียวกับ index.html"));
+  load.onclick = async () => {
+    try {
+      const j = await call("models?pageSize=200");
+      const names = j.models.filter(m => m.supportedGenerationMethods?.includes("generateContent") && m.name.includes("flash"));
+      model.replaceChildren(...names.map(m => new Option(m.displayName, m.name)));
+      try { localStorage.setItem("pgKey", key.value.trim()); } catch {}
+      show("พบ " + names.length + " รุ่น เลือกรุ่นแล้วถามได้เลย");
+    } catch (e) { show("โหลดรุ่นไม่ได้: " + e.message); }
+  };
+  send.onclick = async () => {
+    const text = q.value.trim();
+    if (!text) return;
+    if (!DATA || !model.value) return show("ยังไม่พร้อม: ใส่ key แล้วกดโหลดรายชื่อรุ่นก่อน");
+    show(text, "me"); send.disabled = true;
+    const box = show("กำลังคิด...");
+    try { box.textContent = await ask(text, model.value); q.value = ""; }
+    catch (e) { box.textContent = "เกิดข้อผิดพลาด: " + e.message; }
+    send.disabled = false;
+  };
+}
+</script>
+</html>
