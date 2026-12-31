@@ -102,25 +102,35 @@ const tools=[{functionDeclarations:[
   parameters:obj({ingredients:L(T),stoic:B},["ingredients"])}
 ]}];
 
-async function call(path, body) {
+async function call(path, body, retried) {
   const r = await fetch(API + path, {
     method: body ? "POST" : "GET",
     headers: { "x-goog-api-key": key.value.trim(), "Content-Type": "application/json" },
     body: body && JSON.stringify(body)
   });
   const j = await r.json();
+  if (r.status === 429) {
+    const wait = Math.ceil(parseFloat(j.error?.message?.match(/retry in ([\d.]+)s/i)?.[1]));
+    if (!retried && wait > 0 && wait <= 60) {
+      await new Promise(done => setTimeout(done, (wait + 1) * 1000));
+      return call(path, body, true);
+    }
+    throw new Error("Gemini free quota is used up. Wait a while, or pick another model in Settings.");
+  }
   if (!r.ok) throw new Error(j.error?.message || "HTTP " + r.status);
   return j;
 }
 
 async function ask(text, model) {
   const system = "Reply in the language the user writes in. Use only tool results and never calculate or guess yourself. " +
-    "Never suggest a best recipe yourself: call best_potion. Report ingredients in the returned order, say that 5 slots is assumed, and explain that level is guaranteed while possibleLevel depends on modifier order. Say which formulas or data are unverified. Ask for required values that are missing. Users mistype and shorten names: pass what they typed to the tools, tell them how each name was read, and if several match, ask which one. If a potion has several outcomes, list all. Items: " +
+    "Never suggest a best recipe yourself: call best_potion. Call best_potion once per effect and do not verify it with brew. Make all needed tool calls in one reply. If no tool can answer, say so without calling any. Report ingredients in the returned order, say that 5 slots is assumed, and explain that level is guaranteed while possibleLevel depends on modifier order. Say which formulas or data are unverified. Ask for required values that are missing. Users mistype and shorten names: pass what they typed to the tools, tell them how each name was read, and if several match, ask which one. If a potion has several outcomes, list all. Items: " +
     JSON.stringify(DATA.items.map(i => [i.id, i.name, i.type]));
   const turn = [...history, { role: "user", parts: [{ text }] }];
   for (let step = 0; step < 6; step++) {
     const j = await call(model + ":generateContent", {
-      systemInstruction: { parts: [{ text: system }] }, contents: turn, tools
+      systemInstruction: { parts: [{ text: system }] }, contents: turn, tools,
+      // last round: no more tools, answer with what is known
+      ...(step === 5 && { toolConfig: { functionCallingConfig: { mode: "NONE" } } })
     });
     const content = j.candidates?.[0]?.content;
     if (!content?.parts) throw new Error("Gemini returned no answer. Send the question again.");
