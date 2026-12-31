@@ -99,6 +99,13 @@ function resolve(input, names) {
   return hits.length === 1 ? { name: hits[0] } : { options: hits };
 }
 
+// ลำดับที่เกมจัดเอง (ผู้ใช้สังเกตจากในเกม) modifier ที่ไม่อยู่ในรายการนี้ยังไม่รู้ลำดับ
+const MOD_ORDER = ["Pink Slime", "Green Slime", "Magma Slime"];
+const inGameOrder = order => {
+  const ranks = order.map(step => MOD_ORDER.indexOf(step[2])).filter(i => i >= 0);
+  return ranks.every((r, i) => !i || ranks[i-1] <= r);
+};
+
 function brew({ ingredients = [], stoic = false }) {
   const names = [...Object.keys(ING), ...Object.keys(MOD)], read = {}, fixed = [];
   for (const raw of ingredients) {
@@ -115,7 +122,7 @@ function brew({ ingredients = [], stoic = false }) {
   for (const [n, x] of count) {
     if (MOD[n]) {
       modCopies += x;
-      for (const k in MOD[n]) steps.push([k, MOD[n][k]*x]);
+      for (const k in MOD[n]) steps.push([k, MOD[n][k]*x, n]);
       continue;
     }
     sickBase += ING[n].sick * x;
@@ -130,7 +137,7 @@ function brew({ ingredients = [], stoic = false }) {
   }
   if (!sickBase && !Object.keys(effects).length) return { error: "Add at least one base ingredient" };
   if (steps.length > 7) return { error: "Too many modifier types" };
-  const orders = perms(steps), out = {};
+  const orders = perms(steps).filter(inGameOrder), out = {};
   for (const [name, e] of Object.entries(effects)) {
     const seen = new Map();
     for (const order of orders) {
@@ -154,4 +161,37 @@ function brew({ ingredients = [], stoic = false }) {
   S = sickBase ? Math.floor(S*.75) + 1 : 0;
   return { readAs: read, effects: out, sickness: stoic ? r4(S*.7) : S };
 }
-if (typeof module !== "undefined") module.exports = { damageDealt, damageTaken, brew, resolve, DR, ING, MOD };
+// ลองทุกส่วนผสมและทุกลำดับของวัตถุดิบหลัก จัดอันดับด้วยเลเวลต่ำสุดที่เป็นไปได้ (modifier บางชนิดยังไม่รู้ลำดับ)
+function bestPotion({ effect, slots = 5 }) {
+  const all = [...new Set(Object.values(ING).flatMap(i => Object.keys(i.fx)))];
+  let name = resolve(effect, all).name;
+  if (!name) {
+    const scored = all.map(n => [distance(norm(effect), norm(n)), n]).sort((a, b) => a[0]-b[0]);
+    if (scored[0][0] <= norm(effect).length/3 && scored[0][0] < scored[1][0]) name = scored[0][1];
+  }
+  if (!name) return { error: "Unknown effect. Choose from: " + all.join(", ") };
+  slots = Math.min(Math.max(Math.floor(slots) || 5, 1), 5);
+  const bases = Object.keys(ING).filter(n => ING[n].fx[name]);
+  const pool = [...bases, ...Object.keys(MOD)], found = [];
+  const add = (picked, from) => {
+    const types = [...new Set(picked)], main = types.filter(n => bases.includes(n));
+    if (main.length) {
+      const mods = picked.filter(n => MOD[n]);
+      for (const order of perms(main)) {
+        const ingredients = [...order.flatMap(n => picked.filter(x => x === n)), ...mods];
+        const r = brew({ ingredients });
+        if (r.error) continue;
+        const worst = r.effects[name].reduce((a, b) => b.level < a.level ? b : a);
+        found.push({ ingredients, level: worst.level, seconds: worst.seconds,
+          possibleLevel: Math.max(...r.effects[name].map(o => o.level)), sickness: r.sickness });
+      }
+    }
+    if (picked.length < slots) for (let i = from; i < pool.length; i++) add([...picked, pool[i]], i);
+  };
+  add([], 0);
+  found.sort((a, b) => b.level-a.level || b.seconds-a.seconds || a.sickness-b.sickness);
+  const gamble = found.reduce((a, b) => b.possibleLevel > a.possibleLevel ? b : a);
+  return { effect: name, slots, best: found.slice(0, 3), highestIfLucky: gamble };
+}
+
+if (typeof module !== "undefined") module.exports = { damageDealt, damageTaken, brew, bestPotion, resolve, DR, ING, MOD };

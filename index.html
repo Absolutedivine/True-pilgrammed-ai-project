@@ -96,6 +96,8 @@ const tools=[{functionDeclarations:[
   parameters:obj({...many("base reforge weaponMult baseMult flat dmgInc scale buff critChance critInc critDec defense reduceDef flatPierce pierce enemyTaken pierceDR",N),sneak:B},["base","defense","enemyTaken"])},
  {name:"damage_taken",description:"Damage the player takes. mitigation holds multipliers, e.g. Titan Brace 0.7. block is 1 or 0.5. teamCleric/selfCleric are stack counts. dr names: "+Object.keys(DR).join(","),
   parameters:obj({...many("incoming strength scared enemyScared weakness defense sand chilled warm shield knightMobs teamCleric selfCleric pierce pierceType block",N),...many("bow divine brokenArmor meal doom",B),dr:L(T),mitigation:L(N)},["incoming"])},
+ {name:"best_potion",description:"Search every recipe for the highest level of one effect. Required for any best/highest/maximize potion question. Pass the effect name as the user typed it. slots defaults to 5",
+  parameters:obj({effect:T,slots:N},["effect"])},
  {name:"brew",description:"Brew a potion. Repeat each ingredient per copy, in pot order. Names: "+[...Object.keys(ING),...Object.keys(MOD)].join(","),
   parameters:obj({ingredients:L(T),stoic:B},["ingredients"])}
 ]}];
@@ -113,7 +115,7 @@ async function call(path, body) {
 
 async function ask(text, model) {
   const system = "Reply in the language the user writes in. Use only tool results and never calculate or guess yourself. " +
-    "Say which formulas or data are unverified. Ask for required values that are missing. Users mistype and shorten names: pass what they typed to the tools, tell them how each name was read, and if several match, ask which one. If a potion has several outcomes, list all. Items: " +
+    "Never suggest a best recipe yourself: call best_potion. Report ingredients in the returned order, say that 5 slots is assumed, and explain that level is guaranteed while possibleLevel depends on modifier order. Say which formulas or data are unverified. Ask for required values that are missing. Users mistype and shorten names: pass what they typed to the tools, tell them how each name was read, and if several match, ask which one. If a potion has several outcomes, list all. Items: " +
     JSON.stringify(DATA.items.map(i => [i.id, i.name, i.type]));
   const turn = [...history, { role: "user", parts: [{ text }] }];
   for (let step = 0; step < 6; step++) {
@@ -129,7 +131,7 @@ async function ask(text, model) {
       return content.parts.filter(p => p.text && !p.thought).map(p => p.text).join("");
     }
     turn.push({ role: "user", parts: calls.map(c => {
-      const run = { get_items: x => getItems(x.ids || []), damage_dealt: damageDealt, damage_taken: damageTaken, brew }[c.name];
+      const run = { get_items: x => getItems(x.ids || []), damage_dealt: damageDealt, damage_taken: damageTaken, brew, best_potion: bestPotion }[c.name];
       const response = run ? run(c.args || {}) : { error: "Unknown tool" };
       if (c.name !== "get_items") readout(c.name, response);
       return { functionResponse: { name: c.name, id: c.id, response } };
@@ -141,7 +143,10 @@ async function ask(text, model) {
 // Show calculator output directly, not the model wording
 function readout(name, r) {
   if (typeof document === "undefined" || r.error) return;
-  const rows = name === "damage_dealt" ? [["Average", r.average], ["Normal", r.normal], ["Critical", r.crit], ["Super critical", r.superCrit]]
+  const count = list => [...new Set(list)].map(n => list.filter(x => x === n).length + " " + n).join(", then ");
+  const rows = name === "best_potion" ? [[r.effect + " level", r.best[0].level], ["Add in this order", count(r.best[0].ingredients)],
+      ["Duration", r.best[0].seconds + " s"], ["Sickness", r.best[0].sickness + " s"]]
+    : name === "damage_dealt" ? [["Average", r.average], ["Normal", r.normal], ["Critical", r.crit], ["Super critical", r.superCrit]]
     : name === "damage_taken" ? [["Damage taken", r.damage]]
     : [...Object.entries(r.effects).map(([k, v]) => [k, v.map(o => "Lv " + o.level + (o.seconds ? ", " + o.seconds + " s" : "")).join(" or ")]), ["Sickness", r.sickness + " s"], ...Object.entries(r.readAs || {}).map(([k, v]) => ["Read " + k + " as", v])];
   tally.replaceChildren(...rows.map(([label, value], i) => {
