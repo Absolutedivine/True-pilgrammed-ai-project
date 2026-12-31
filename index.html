@@ -66,7 +66,7 @@ dialog input,dialog select{padding:8px 12px;background:var(--bg);border:1px soli
 <select id="model" aria-label="Model"></select>
 <form method="dialog"><button>Done</button></form>
 </dialog>
-<script src="formulas.js"></script>
+<script src="formulas.js?v=3"></script>
 <script>
 const API = "https://generativelanguage.googleapis.com/v1beta/";
 let DATA = null, history = [];
@@ -140,25 +140,40 @@ async function ask(text, model) {
       history = turn;
       return content.parts.filter(p => p.text && !p.thought).map(p => p.text).join("");
     }
-    turn.push({ role: "user", parts: calls.map(c => {
+    const results = calls.map(c => {
       const run = { get_items: x => getItems(x.ids || []), damage_dealt: damageDealt, damage_taken: damageTaken, brew, best_potion: bestPotion }[c.name];
       const response = run ? run(c.args || {}) : { error: "Unknown tool" };
       if (c.name !== "get_items") readout(c.name, response);
       return { functionResponse: { name: c.name, id: c.id, response } };
-    }) });
+    });
+    turn.push({ role: "user", parts: results });
+    // calculator succeeded: the code writes the answer, no second Gemini request
+    if (results.every(({ functionResponse: f }) => f.name !== "get_items" && !f.response.error)) {
+      const answer = results.map(({ functionResponse: f }) =>
+        resultRows(f.name, f.response).map(([label, value]) => label + ": " + value).join("\n")
+      ).join("\n\n") + "\n\nFormulas come from player notes and are not all verified in game." +
+        (results.some(f => f.functionResponse.name === "best_potion") ? " Assumes 5 slots unless you said otherwise." : "");
+      turn.push({ role: "model", parts: [{ text: answer }] });
+      history = turn;
+      return answer;
+    }
   }
   throw new Error("Too many tool calls. Ask a narrower question.");
 }
 
 // Show calculator output directly, not the model wording
-function readout(name, r) {
-  if (typeof document === "undefined" || r.error) return;
+function resultRows(name, r) {
   const count = list => [...new Set(list)].map(n => list.filter(x => x === n).length + " " + n).join(", then ");
   const rows = name === "best_potion" ? [[r.effect + " level", r.best[0].level], ["Add in this order", count(r.best[0].ingredients)],
       ["Duration", r.best[0].seconds + " s"], ["Sickness", r.best[0].sickness + " s"]]
     : name === "damage_dealt" ? [["Average", r.average], ["Normal", r.normal], ["Critical", r.crit], ["Super critical", r.superCrit]]
     : name === "damage_taken" ? [["Damage taken", r.damage]]
     : [...Object.entries(r.effects).map(([k, v]) => [k, v.map(o => "Lv " + o.level + (o.seconds ? ", " + o.seconds + " s" : "")).join(" or ")]), ["Sickness", r.sickness + " s"], ...Object.entries(r.readAs || {}).map(([k, v]) => ["Read " + k + " as", v])];
+  return rows;
+}
+function readout(name, r) {
+  if (typeof document === "undefined" || r.error) return;
+  const rows = resultRows(name, r);
   tally.replaceChildren(...rows.map(([label, value], i) => {
     const row = document.createElement("div"), l = document.createElement("span"), v = document.createElement("b");
     l.textContent = label; v.textContent = value; row.className = i ? "" : "lead";
