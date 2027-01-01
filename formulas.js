@@ -1,5 +1,7 @@
 // Formulas from the player notes; percentages are decimals (25% = 0.25)
-const r4 = v => Math.round(v * 1e4) / 1e4;
+const r4 = v => v; // ไม่ปัดค่าจริง
+// สองตัวเลข: แบบที่เกมแสดง (ตัดทิ้งบนค่า IEEE 754) และแบบแก้ความคลาดเคลื่อน
+const fmt = v => Math.floor(v*100)/100 + " (in game) | " + Math.floor(v*100 + 1e-7)/100 + " (fixed)";
 
 function damageDealt(a) {
   const { base, reforge=0, weaponMult=1, baseMult=1, flat=0, dmgInc=0, scale=0, buff=0,
@@ -46,7 +48,7 @@ function damageTaken(a) {
   if (doom) { if (D > 0) D *= .5; P += (1-P)*.5; }
   const M = mitigation.reduce((p, q) => p*q, 1);
   const dmg = M * Math.max(1, (Math.max(1, E*S - flat) - .5*D) * P * block);
-  return { damage: Math.floor(dmg*100 + 1e-7) / 100 };
+  return { damage: dmg };
 }
 
 // effect: [Baselvl, lvl, Basetime, time]
@@ -151,7 +153,7 @@ function brew({ ingredients = [], stoic = false }) {
   return { readAs: read, effects: out, sickness: stoic ? r4(S*.7) : S };
 }
 // ลองทุกส่วนผสม จัดอันดับตามเลเวล
-function bestPotion({ effect, slots = 5 }) {
+function effectName(effect) {
   const all = [...new Set(Object.values(ING).flatMap(i => Object.keys(i.fx)))];
   let name = resolve(effect, all).name;
   if (!name) {
@@ -159,7 +161,10 @@ function bestPotion({ effect, slots = 5 }) {
     if (scored[0][0] <= norm(effect).length/3 && scored[0][0] < scored[1][0]) name = scored[0][1];
   }
   if (!name) return { error: "Unknown effect. Choose from: " + all.join(", ") };
-  slots = Math.min(Math.max(Math.floor(slots) || 5, 1), 5);
+  return name ? { name } : { error: "Unknown effect. Choose from: " + all.join(", ") };
+}
+
+function allRecipes(name, slots) {
   const bases = Object.keys(ING).filter(n => ING[n].fx[name]);
   const pool = [...bases, ...Object.keys(MOD)], found = [];
   const add = (picked, from) => {
@@ -178,8 +183,36 @@ function bestPotion({ effect, slots = 5 }) {
     if (picked.length < slots) for (let i = from; i < pool.length; i++) add([...picked, pool[i]], i);
   };
   add([], 0);
-  found.sort((a, b) => b.level-a.level || b.seconds-a.seconds || a.sickness-b.sickness);
-  return { effect: name, slots, best: found.slice(0, 3) };
+  return found;
 }
 
-if (typeof module !== "undefined") module.exports = { damageDealt, damageTaken, brew, bestPotion, resolve, DR, ING, MOD };
+const clampSlots = n => Math.min(Math.max(Math.floor(n) || 5, 1), 5);
+
+function bestPotion({ effect, slots = 5, level, healHp, minSeconds, maxSeconds }) {
+  const { name, error } = effectName(effect);
+  if (error) return { error };
+  slots = clampSlots(slots);
+  const found = allRecipes(name, slots);
+  // level = เลขที่เห็นในเกม 2 ตำแหน่ง ตรงกับแบบใดแบบหนึ่งก็นับ
+  const two = v => [Math.floor(v*100)/100, Math.floor(v*100 + 1e-7)/100];
+  const hp = Number.isFinite(healHp);
+  if (hp && name !== "Heal") return { error: "healHp only applies to Heal" };
+  const target = hp ? healHp : level, value = f => hp ? f.level*15 : f.level;
+  const inTime = found.filter(f =>
+    (!Number.isFinite(minSeconds) || f.seconds >= minSeconds - 1e-7) &&
+    (!Number.isFinite(maxSeconds) || Math.floor(f.seconds) <= maxSeconds));
+  if (!inTime.length) return { error: "No " + name + " recipe has that duration" };
+  let wanted = Number.isFinite(target) ? inTime.filter(f => two(value(f)).includes(target)) : inTime;
+  const exact = wanted.length > 0;
+  if (!exact) wanted = inTime;
+  wanted.sort(Number.isFinite(target)
+    ? (a, b) => (exact ? 0 : Math.abs(value(a)-target) - Math.abs(value(b)-target)) || a.ingredients.length-b.ingredients.length || a.sickness-b.sickness
+    : (a, b) => b.level-a.level || b.seconds-a.seconds || a.sickness-b.sickness);
+  const seen = new Set(), best = wanted.filter(f => {
+    const k = f.level + "/" + f.seconds + "/" + [...f.ingredients].sort();
+    return !seen.has(k) && seen.add(k);
+  }).slice(0, 3);
+  return { effect: name, slots, exact, best };
+}
+
+if (typeof module !== "undefined") module.exports = { damageDealt, damageTaken, brew, bestPotion, fmt, resolve, DR, ING, MOD };

@@ -66,8 +66,8 @@ dialog input,dialog select{padding:8px 12px;background:var(--bg);border:1px soli
 <select id="model" aria-label="Model"></select>
 <form method="dialog"><button>Done</button></form>
 </dialog>
-<script src="modifier-order.js?v=9"></script>
-<script src="formulas.js?v=9"></script>
+<script src="modifier-order.js?v=11"></script>
+<script src="formulas.js?v=11"></script>
 <script>
 const API = "https://generativelanguage.googleapis.com/v1beta/";
 let DATA = null, history = [];
@@ -97,8 +97,8 @@ const tools=[{functionDeclarations:[
   parameters:obj({...many("base reforge weaponMult baseMult flat dmgInc scale buff critChance critInc critDec defense reduceDef flatPierce pierce enemyTaken pierceDR",N),sneak:B},["base","defense","enemyTaken"])},
  {name:"damage_taken",description:"Damage the player takes. mitigation holds multipliers, e.g. Titan Brace 0.7. block is 1 or 0.5. teamCleric/selfCleric are stack counts. dr names: "+Object.keys(DR).join(","),
   parameters:obj({...many("incoming strength scared enemyScared weakness defense sand chilled warm shield knightMobs teamCleric selfCleric pierce pierceType block",N),...many("bow divine brokenArmor meal doom",B),dr:L(T),mitigation:L(N)},["incoming"])},
- {name:"best_potion",description:"Search every recipe for the highest level of one effect. Required for any best/highest/maximize potion question. Pass the effect name as the user typed it. slots defaults to 5",
-  parameters:obj({effect:T,slots:N},["effect"])},
+ {name:"best_potion",description:"Find recipes for one effect. Required for any 'what potion gives' or best/highest question. level is the 2-decimal number wanted (omit for highest). healHp is a wanted Heal amount in HP. minSeconds/maxSeconds limit duration after drinking. slots defaults to 5",
+  parameters:obj({effect:T,...many("slots level healHp minSeconds maxSeconds",N)},["effect"])},
  {name:"brew",description:"Brew a potion. Repeat each ingredient per copy. Keep the exact order the user drops them in; order changes the result. Names: "+[...Object.keys(ING),...Object.keys(MOD)].join(","),
   parameters:obj({ingredients:L(T),stoic:B},["ingredients"])}
 ]}];
@@ -164,13 +164,19 @@ async function ask(text, model) {
 
 // Show calculator output directly, not the model wording
 function resultRows(name, r) {
-  const count = list => [...new Set(list)].map(n => list.filter(x => x === n).length + " " + n).join(", then ");
-  const rows = name === "best_potion" ? [[r.effect + " level", r.best[0].level], ["Drop in this order", count(r.best[0].ingredients)],
-      ["Duration", r.best[0].seconds + " s"], ["Sickness", r.best[0].sickness + " s"]]
-    : name === "damage_dealt" ? [["Average", r.average], ["Normal", r.normal], ["Critical", r.crit], ["Super critical", r.superCrit]]
-    : name === "damage_taken" ? [["Damage taken", r.damage]]
-    : [...Object.entries(r.effects).map(([k, v]) => [k, v.length === 2 && v[1].level - v[0].level > 0.2 ? "Lv " + Math.min(...v.map(o => o.level)) + " to " + Math.max(...v.map(o => o.level)) + " (order unknown)" : v.map(o => "Lv " + o.level + (o.seconds ? ", " + o.seconds + " s" : "")).join(" or ")]), ["Sickness", r.sickness + " s"], ...Object.entries(r.readAs || {}).map(([k, v]) => ["Read " + k + " as", v])];
-  return rows;
+  const recipe = list => [...new Set(list)].map(n => list.filter(x => x === n).length + " " + n).join(", then ");
+  // Heal HP = level x 15
+  const effect = (key, o) => [
+    [key + " level", fmt(o.level)],
+    ...(key === "Heal" ? [["Heal HP", fmt(o.level*15)]] : []),
+    ...(o.seconds ? [[key + " seconds", fmt(o.seconds)]] : [])];
+  if (name === "damage_dealt") return [["Average", fmt(r.average)], ["Normal", fmt(r.normal)], ["Critical", fmt(r.crit)], ["Super critical", fmt(r.superCrit)]];
+  if (name === "damage_taken") return [["Damage taken", fmt(r.damage)]];
+  if (name === "best_potion") return [
+    ...(r.exact ? [] : [["No exact match", "closest recipes below"]]),
+    ...r.best.flatMap((o, i) => [["Recipe " + (i+1) + ", drop in order", recipe(o.ingredients)], ...effect(r.effect, o), ["Sickness", o.sickness + " s"]])];
+  return [...Object.entries(r.effects).flatMap(([k, v]) => effect(k, v[0])), ["Sickness", fmt(r.sickness) + " s"],
+    ...Object.entries(r.readAs || {}).map(([k, v]) => ["Read " + k + " as", v])];
 }
 function readout(name, r) {
   if (typeof document === "undefined" || r.error) return;
