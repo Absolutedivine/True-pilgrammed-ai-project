@@ -99,12 +99,8 @@ function resolve(input, names) {
   return hits.length === 1 ? { name: hits[0] } : { options: hits };
 }
 
-// ลำดับที่เกมจัดเอง (ผู้ใช้สังเกตจากในเกม) modifier ที่ไม่อยู่ในรายการนี้ยังไม่รู้ลำดับ
-const MOD_ORDER = ["Pink Slime", "Green Slime", "Magma Slime"];
-const inGameOrder = order => {
-  const ranks = order.map(step => MOD_ORDER.indexOf(step[2])).filter(i => i >= 0);
-  return ranks.every((r, i) => !i || ranks[i-1] <= r);
-};
+// ลำดับ modifier มาจาก modifier-order.js ส่วนวัตถุดิบหลักคิดตามลำดับที่หย่อนลงหม้อ
+if (typeof require !== "undefined") globalThis.modifierOrder = require("./modifier-order.js").modifierOrder;
 
 function brew({ ingredients = [], stoic = false }) {
   const names = [...Object.keys(ING), ...Object.keys(MOD)], read = {}, fixed = [];
@@ -120,48 +116,41 @@ function brew({ ingredients = [], stoic = false }) {
   const effects = {}, steps = [];
   let sickBase = 0, Sb = 1, modCopies = 0;
   for (const [n, x] of count) {
-    if (MOD[n]) {
-      modCopies += x;
-      for (const k in MOD[n]) steps.push([k, MOD[n][k]*x, n]);
-      continue;
-    }
+    if (MOD[n]) { modCopies += x; continue; }
     sickBase += ING[n].sick * x;
     if (ING[n].fx.Heal) Sb *= 1.5**x;
-    for (const [name, [bl, l, bt, t]] of Object.entries(ING[n].fx)) {
-      const e = effects[name];
-      if (!e) { effects[name] = { level: bl+l*x, time: bt+t*x }; continue; }
-      const w = (now, solo) => solo ? Math.min(now/solo, 1)*.75 + .25 : 1;
-      const wl = w(e.level, bl+l*x), wt = w(e.time, bt+t*x);
-      e.level += l*x*wl; e.time += t*x*wt;
-    }
+    for (const [name, [bl, l, bt, t]] of Object.entries(ING[n].fx)) (effects[name] ||= []).push({ x, bl, l, bt, t });
   }
+  const order = modifierOrder(ingredients.filter(n => MOD[n]));
+  for (const n of order) for (const k of ["L", "P"]) if (k in MOD[n]) steps.push([k, MOD[n][k] * count.get(n)]);
   if (!sickBase && !Object.keys(effects).length) return { error: "Add at least one base ingredient" };
-  if (steps.length > 7) return { error: "Too many modifier types" };
-  const orders = perms(steps).filter(inGameOrder), out = {};
-  for (const [name, e] of Object.entries(effects)) {
-    const seen = new Map();
-    for (const order of orders) {
-      let { level, time } = e;
-      for (const [k, v] of order) {
-        if (k === "P") {
-          level = time ? (level+v)*(1+.08*v) : level*(1+.08*v);
-          if (time) time = Math.floor(time / 1.3**v);
-        } else {
-          level = time ? level/(1+(1+v)*.5) : level*(1+v*.5);
-          time *= 1+v;
-        }
-      }
-      const res = { level: r4(level), seconds: e.time ? r4(time+1) : 0 };
-      seen.set(res.level + "/" + res.seconds, res);
+  const out = {};
+  const weak = (now, solo) => solo ? Math.min(now/solo, 1)*.75 + .25 : 1;
+  for (const [name, parts] of Object.entries(effects)) {
+    const [first, ...rest] = parts;
+    let level = first.bl + first.l*first.x, time = first.bt + first.t*first.x;
+    for (const p of rest) {
+      const wl = weak(level, p.bl + p.l*p.x), wt = weak(time, p.bt + p.t*p.x);
+      level += p.l*p.x*wl; time += p.t*p.x*wt;
     }
-    out[name] = [...seen.values()];
+    const timed = time > 0;
+    for (const [k, v] of steps) {
+      if (k === "P") {
+        level = timed ? (level+v)*(1+.08*v) : level*(1+.08*v);
+        if (timed) time = Math.floor(time / 1.3**v);
+      } else {
+        level = timed ? level/(1+(1+v)*.5) : level*(1+v*.5);
+        time *= 1+v;
+      }
+    }
+    out[name] = [{ level: r4(level), seconds: timed ? r4(time+1) : 0 }];
   }
   let S = sickBase * (Math.sqrt(Sb + .75*modCopies)*.75 + .25);
   for (let i = 0; i < steps.length; i++) S = (S+1)*1.5;
   S = sickBase ? Math.floor(S*.75) + 1 : 0;
   return { readAs: read, effects: out, sickness: stoic ? r4(S*.7) : S };
 }
-// ลองทุกส่วนผสมและทุกลำดับของวัตถุดิบหลัก จัดอันดับด้วยเลเวลต่ำสุดที่เป็นไปได้ (modifier บางชนิดยังไม่รู้ลำดับ)
+// ลองทุกส่วนผสม จัดอันดับตามเลเวล
 function bestPotion({ effect, slots = 5 }) {
   const all = [...new Set(Object.values(ING).flatMap(i => Object.keys(i.fx)))];
   let name = resolve(effect, all).name;
@@ -176,22 +165,21 @@ function bestPotion({ effect, slots = 5 }) {
   const add = (picked, from) => {
     const types = [...new Set(picked)], main = types.filter(n => bases.includes(n));
     if (main.length) {
-      const mods = picked.filter(n => MOD[n]);
-      for (const order of perms(main)) {
-        const ingredients = [...order.flatMap(n => picked.filter(x => x === n)), ...mods];
+      // ลำดับที่หย่อนมีผลทั้งวัตถุดิบหลักและ modifier จึงลองทุกแบบ
+      const group = list => list.flatMap(n => picked.filter(x => x === n));
+      for (const b of perms(main)) for (const m of perms(types.filter(n => MOD[n]))) {
+        const ingredients = [...group(b), ...group(m)];
         const r = brew({ ingredients });
         if (r.error) continue;
-        const worst = r.effects[name].reduce((a, b) => b.level < a.level ? b : a);
-        found.push({ ingredients, level: worst.level, seconds: worst.seconds,
-          possibleLevel: Math.max(...r.effects[name].map(o => o.level)), sickness: r.sickness });
+        const o = r.effects[name][0];
+        found.push({ ingredients, level: o.level, seconds: o.seconds, sickness: r.sickness });
       }
     }
     if (picked.length < slots) for (let i = from; i < pool.length; i++) add([...picked, pool[i]], i);
   };
   add([], 0);
   found.sort((a, b) => b.level-a.level || b.seconds-a.seconds || a.sickness-b.sickness);
-  const gamble = found.reduce((a, b) => b.possibleLevel > a.possibleLevel ? b : a);
-  return { effect: name, slots, best: found.slice(0, 3), highestIfLucky: gamble };
+  return { effect: name, slots, best: found.slice(0, 3) };
 }
 
 if (typeof module !== "undefined") module.exports = { damageDealt, damageTaken, brew, bestPotion, resolve, DR, ING, MOD };
